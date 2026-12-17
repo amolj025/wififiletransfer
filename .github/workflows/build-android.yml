@@ -7,19 +7,16 @@ on:
       - main
       - master
     paths:
-      - 'android/**'
+      - '**'
       - '.github/workflows/build-android.yml'
   pull_request:
-    paths:
-      - 'android/**'
-      - '.github/workflows/build-android.yml'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -38,19 +35,62 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Verify Android project files
+      - name: Inspect repository structure
+        id: inspect
+        shell: bash
         run: |
-          test -f android/settings.gradle
-          test -f android/build.gradle
-          test -f android/app/build.gradle
+          echo "Repository root:"
+          pwd
+
+          echo "Repository files:"
+          ls -la
+
+          echo "Searching for Android Gradle project..."
+
+          SETTINGS_FILE=$(find . -maxdepth 6 -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            ! -path "*/.gradle/*" | head -n 1)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Android settings.gradle not found."
+            find . -maxdepth 5 -type f -print | head -200
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+
+          echo "Android project found at: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Project files:"
+          find "$PROJECT_DIR" -maxdepth 3 -type f -print
+
+      - name: Verify Android project
+        working-directory: ${{ steps.inspect.outputs.project_dir }}
+        shell: bash
+        run: |
+          echo "Checking Android project..."
+
+          if [ ! -f build.gradle ] && [ ! -f build.gradle.kts ]; then
+            echo "ERROR: Root build.gradle not found."
+            exit 1
+          fi
+
+          if [ ! -f app/build.gradle ] && [ ! -f app/build.gradle.kts ]; then
+            echo "ERROR: app/build.gradle not found."
+            exit 1
+          fi
+
+          echo "Android project structure verified."
 
       - name: Build Android debug APK
-        working-directory: android
+        working-directory: ${{ steps.inspect.outputs.project_dir }}
         run: gradle --no-daemon --stacktrace assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: WiFiShare-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.inspect.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 14
